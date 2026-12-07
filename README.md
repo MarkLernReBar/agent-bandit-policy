@@ -5,7 +5,7 @@
 
 [![CI](https://github.com/MarkLernReBar/agent-bandit-policy/actions/workflows/ci.yml/badge.svg)](https://github.com/MarkLernReBar/agent-bandit-policy/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
-![Tests: 20 passed](https://img.shields.io/badge/tests-20%20passed-brightgreen.svg)
+![Tests: 45 passed](https://img.shields.io/badge/tests-45%20passed-brightgreen.svg)
 ![Dependencies: stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -23,7 +23,7 @@ Hardcoded A/B splits and naive bandit scripts fail in production workflows where
 
 ## Verify in 30 seconds
 
-Install with dev tools, run all 20 tests, and execute the offline 200-episode SQLite simulation with zero API keys:
+Install with dev tools, run all 45 tests, and execute the offline 200-episode SQLite simulation with zero API keys:
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate

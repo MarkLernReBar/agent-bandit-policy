@@ -210,3 +210,168 @@ def test_epsilon_greedy_respects_bounds_and_normalizer() -> None:
 
     with pytest.raises(ValueError):
         EpsilonGreedyBandit(epsilon=1.5)
+
+
+@pytest.mark.parametrize("num_arms", [2, 3, 4, 5])
+def test_five_percent_floor_and_85_percent_ceiling_clamping_across_arm_counts(
+    num_arms: int,
+) -> None:
+    raw = [1.0] + [0.0] * (num_arms - 1)
+    projected = project_bounded_simplex(raw, floor=0.05, ceiling=0.85)
+    assert len(projected) == num_arms
+    assert sum(projected) == pytest.approx(1.0, abs=1e-9)
+    assert max(projected) <= 0.85 + 1e-9
+    assert min(projected) >= 0.05 - 1e-9
+    assert projected[0] == pytest.approx(min(0.85, 1.0 - 0.05 * (num_arms - 1)), abs=1e-6)
+
+    # All-zero raw probabilities fall back cleanly to uniform within bounds.
+    uniform = project_bounded_simplex([0.0] * num_arms, floor=0.05, ceiling=0.85)
+    assert all(p == pytest.approx(1.0 / num_arms, abs=1e-9) for p in uniform)
+
+    # Infeasible ceiling (ceiling * n < 1) clamps cleanly to uniform 1/n.
+    tight = project_bounded_simplex(raw, floor=0.0, ceiling=0.10)
+    assert all(p == pytest.approx(1.0 / num_arms, abs=1e-6) for p in tight)
+
+
+def test_cold_start_tie_breaking_orders_by_pulls_then_lexicographic_arm_key() -> None:
+    ctx = BanditContext(workflow_id="wf-1", arm_type="next_step")
+    bounds = ExplorationBounds(min_pulls_per_arm=2)
+
+    for bandit in (
+        ThompsonSamplingBandit(bounds=bounds, seed=1, monte_carlo_samples=32),
+        EpsilonGreedyBandit(epsilon=0.2, bounds=bounds, seed=1),
+    ):
+        arms = [_arm("zeta", pulls=0), _arm("alpha", pulls=0), _arm("mid", pulls=0)]
+        picked_order: list[str] = []
+        for _ in range(6):
+            sel = bandit.select_arm(ctx, arms)
+            assert sel.cold_start_forced is True
+            assert sel.probability == 1.0
+            picked_order.append(sel.arm.arm_key)
+            sel.arm.pulls += 1
+
+        # Round 1 (pulls=0): alpha, mid, zeta; Round 2 (pulls=1): alpha, mid, zeta.
+        assert picked_order == ["alpha", "mid", "zeta", "alpha", "mid", "zeta"]
+        # Once all arms reach min_pulls_per_arm=2, cold-start forcing turns off.
+        assert bandit.select_arm(ctx, arms).cold_start_forced is False
+
+
+def test_epsilon_greedy_tied_best_arms_split_exploitation_equally() -> None:
+    bandit = EpsilonGreedyBandit(
+        epsilon=0.10,
+        bounds=ExplorationBounds(min_arm_probability=0.05, max_arm_probability=0.85),
+        seed=5,
+    )
+    a1 = _arm("a1", pulls=10, total_reward=10.0, avg_reward=1.0)
+    a2 = _arm("a2", pulls=10, total_reward=10.0, avg_reward=1.0)
+    a3 = _arm("a3", pulls=10, total_reward=1.0, avg_reward=0.1)
+    ctx = BanditContext(workflow_id="wf-1", arm_type="next_step")
+
+    sel = bandit.select_arm(ctx, [a1, a2, a3])
+    assert sel.arm_probabilities["a1"] == pytest.approx(sel.arm_probabilities["a2"], abs=1e-5)
+    assert sel.arm_probabilities["a3"] >= 0.05 - 1e-6
+    assert sum(sel.arm_probabilities.values()) == pytest.approx(1.0, abs=1e-5)
+
+
+def test_contextual_bandit_numeric_similarity_and_unseen_context_fallback() -> None:
+    bandit = ContextualBandit(
+        bounds=ExplorationBounds(min_arm_probability=0.05, max_arm_probability=0.85),
+        context_features=("segment", "fit_score"),
+        global_pooling_weight=0.05,
+        context_evidence_weight=2.0,
+        monte_carlo_samples=128,
+        seed=44,
+    )
+    arm_hi = _arm("high_touch")
+    arm_lo = _arm("low_touch")
+
+    train_ctx = BanditContext(
+        workflow_id="wf-1", arm_type="next_step", features={"segment": "enterprise", "fit_score": 0.90}
+    )
+    for _ in range(15):
+        bandit.update_arm(arm_hi, reward=3.0, context=train_ctx)
+        bandit.update_arm(arm_lo, reward=-2.0, context=train_ctx)
+
+    # Nearby numeric fit_score (0.82 is within 20% of 0.90) transfers context evidence.
+    near_ctx = BanditContext(
+        workflow_id="wf-1", arm_type="next_step", features={"segment": "enterprise", "fit_score": 0.82}
+    )
+    near_sel = bandit.select_arm(near_ctx, [arm_hi, arm_lo])
+    assert near_sel.arm_probabilities["high_touch"] >= 0.80
+
+    # Completely unseen feature values fall back cleanly to global Beta posterior.
+    unseen_ctx = BanditContext(
+        workflow_id="wf-1", arm_type="next_step", features={"segment": "gov", "fit_score": 0.10}
+    )
+    unseen_sel = bandit.select_arm(unseen_ctx, [arm_hi, arm_lo])
+    assert unseen_sel.arm_probabilities["high_touch"] > unseen_sel.arm_probabilities["low_touch"]
+
+
+def test_bandit_validation_and_empty_candidate_errors() -> None:
+    with pytest.raises(ValueError):
+        ExplorationBounds(min_arm_probability=-0.1)
+    with pytest.raises(ValueError):
+        ExplorationBounds(max_arm_probability=0.0)
+    with pytest.raises(ValueError):
+        ExplorationBounds(min_pulls_per_arm=-1)
+    with pytest.raises(ValueError):
+        ExplorationBounds(exploration_temperature=0.0)
+    with pytest.raises(ValueError):
+        RewardNormalizer(min_reward=2.0, max_reward=2.0)
+    with pytest.raises(ValueError):
+        ThompsonSamplingBandit(prior_alpha=0.0)
+    with pytest.raises(ValueError):
+        ThompsonSamplingBandit(monte_carlo_samples=8)
+    with pytest.raises(ValueError):
+        project_bounded_simplex([], floor=0.05, ceiling=0.85)
+    with pytest.raises(ValueError):
+        beta_quantile(1.2, 1.0, 1.0)
+
+    ctx = BanditContext(workflow_id="wf-1", arm_type="next_step")
+    with pytest.raises(ValueError, match="No valid arms"):
+        ThompsonSamplingBandit(seed=1).select_arm(ctx, [_arm("off", is_active=False)])
+    with pytest.raises(ValueError, match="No valid arms"):
+        EpsilonGreedyBandit(seed=1).select_arm(ctx, [])
+
+
+def test_arm_refresh_metrics_respects_min_pulls_threshold_for_ci() -> None:
+    bandit = ThompsonSamplingBandit(seed=1)
+    arm = _arm("ci_arm")
+    for pull_num in range(1, 5):
+        bandit.update_arm(arm, reward=2.0)
+        assert arm.pulls == pull_num
+        assert arm.confidence_lower is None
+        assert arm.confidence_upper is None
+
+    bandit.update_arm(arm, reward=2.0)
+    assert arm.pulls == 5
+    assert arm.confidence_lower is not None and arm.confidence_upper is not None
+    assert arm.confidence_lower < arm.expected_posterior_mean < arm.confidence_upper
+
+
+def test_multi_arm_thompson_convergence_across_four_arms() -> None:
+    import random
+
+    bounds = ExplorationBounds(
+        min_arm_probability=0.05,
+        max_arm_probability=0.85,
+        min_pulls_per_arm=3,
+        exploration_temperature=0.8,
+    )
+    bandit = ThompsonSamplingBandit(bounds=bounds, monte_carlo_samples=128, seed=77)
+    arms = [_arm("arm_0"), _arm("arm_1"), _arm("arm_2"), _arm("arm_3")]
+    true_rates = {"arm_0": 0.10, "arm_1": 0.25, "arm_2": 0.50, "arm_3": 0.90}
+    env_rng = random.Random(2026)
+    ctx = BanditContext(workflow_id="wf-1", arm_type="next_step")
+
+    for _ in range(160):
+        sel = bandit.select_arm(ctx, arms)
+        reward = 3.0 if env_rng.random() < true_rates[sel.arm.arm_key] else -2.0
+        bandit.update_arm(sel.arm, reward, ctx)
+
+    final_sel = bandit.select_arm(ctx, arms)
+    probs = final_sel.arm_probabilities
+    assert probs["arm_3"] >= 0.70
+    assert probs["arm_3"] <= 0.85 + 1e-6
+    assert all(p >= 0.05 - 1e-6 for p in probs.values())
+    assert sum(probs.values()) == pytest.approx(1.0, abs=1e-4)

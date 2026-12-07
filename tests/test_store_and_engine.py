@@ -186,3 +186,184 @@ def test_sqlite_roundtrip_across_reopen_and_tamper_detection_via_cli(
         assert len(tampered_report.tampered_decision_ids) == 1
 
     assert cli_main(["verify-db", str(db_path)]) == 1
+
+
+def test_delayed_reward_attribution_filters_by_step_id_and_out_of_order_signals() -> None:
+    store = SQLiteDecisionStore(":memory:")
+    try:
+        engine = create_default_engine(store, seed=31)
+        engine.register_arm(workflow_id="wf-delay", arm_key="arm_a")
+        engine.register_arm(workflow_id="wf-delay", arm_key="arm_b")
+
+        ctx = DecisionContext(run_id="run-order", workflow_id="wf-delay", segment="smb")
+        d_step1 = engine.decide_next_step(ctx, step_id="step-1")
+        d_step2 = engine.decide_next_step(ctx, step_id="step-2")
+        d_global = engine.decide_stop_continue(ctx, step_id=None)
+
+        # Out-of-order delayed signal arrives for step-2 first.
+        res_step2 = engine.attribute_run_signal(
+            WorkflowSignal(run_id="run-order", step_id="step-2", executed=True, positive_response=True)
+        )
+        attributed_ids = {r.decision_id for r in res_step2 if r.attributed}
+        assert attributed_ids == {d_step2.decision_id, d_global.decision_id}
+
+        # step-1 remains pending until its own delayed signal arrives.
+        pending = store.list_pending_decisions("run-order")
+        assert [rec.decision_id for rec in pending] == [d_step1.decision_id]
+
+        res_step1 = engine.attribute_run_signal(
+            WorkflowSignal(run_id="run-order", step_id="step-1", executed=True, goal_completed=True)
+        )
+        assert [r.decision_id for r in res_step1] == [d_step1.decision_id]
+        assert res_step1[0].reward == 3.0
+
+        # Duplicate replay produces zero additional attributions.
+        assert engine.attribute_run_signal(
+            WorkflowSignal(run_id="run-order", step_id="step-1", executed=True, goal_completed=True)
+        ) == []
+        assert engine.verify_audit_integrity("wf-delay").ok is True
+    finally:
+        store.close()
+
+
+def test_policy_version_selects_highest_active_and_updates_ema() -> None:
+    with SQLiteDecisionStore(":memory:") as store:
+        engine = create_default_engine(store, seed=9)
+        engine.register_arm(workflow_id="wf-pv", arm_key="arm_1")
+        engine.register_policy_version(
+            workflow_id="wf-pv", policy_type="next_step", version=1, status="active"
+        )
+        pv2 = engine.register_policy_version(
+            workflow_id="wf-pv", policy_type="next_step", version=2, status="active"
+        )
+        engine.register_policy_version(
+            workflow_id="wf-pv", policy_type="next_step", version=3, status="archived"
+        )
+
+        ctx = DecisionContext(run_id="r-pv", workflow_id="wf-pv")
+        d1 = engine.decide_next_step(ctx, step_id="s1")
+        d2 = engine.decide_next_step(ctx, step_id="s2")
+        assert d1.policy_version_id == pv2.version_id
+        assert d2.policy_version_id == pv2.version_id
+
+        engine.attribute_reward(d1.decision_id, outcome="positive_response", reward=1.0)
+        engine.attribute_reward(d2.decision_id, outcome="goal_completed", reward=3.0)
+
+        active = store.get_active_policy_version("wf-pv", "next_step")
+        assert active is not None
+        assert active.decisions_made == 2
+        assert active.avg_reward == pytest.approx(0.1 * 3.0 + 0.9 * 1.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("column", "tampered_value"),
+    [
+        ("decision_json", '{"arm_key":"forged"}'),
+        ("context_snapshot_json", '{"segment":"forged"}'),
+        ("confidence", 0.9999),
+        ("selected_arm_key", "forged_arm"),
+        ("created_at", "1999-01-01T00:00:00+00:00"),
+        ("record_hash", "0" * 64),
+    ],
+)
+def test_sqlite_audit_tamper_detection_catches_every_immutable_column(
+    tmp_path: Path, column: str, tampered_value: object
+) -> None:
+    db_path = tmp_path / f"tamper_{column}.sqlite"
+    with SQLiteDecisionStore(db_path) as store:
+        engine = create_default_engine(store, seed=12)
+        engine.register_arm(workflow_id="wf-clean", arm_key="clean_arm")
+        engine.register_arm(workflow_id="wf-target", arm_key="target_arm")
+
+        clean_rec = engine.decide_next_step(
+            DecisionContext(run_id="r-c", workflow_id="wf-clean"), step_id="s1"
+        )
+        target_rec = engine.decide_next_step(
+            DecisionContext(run_id="r-t", workflow_id="wf-target"), step_id="s1"
+        )
+        # Legitimate delayed attribution must NOT invalidate record_hash.
+        engine.attribute_reward(target_rec.decision_id, outcome="goal_completed", reward=3.0)
+        assert engine.verify_audit_integrity().ok is True
+
+    raw = sqlite3.connect(str(db_path))
+    with raw:
+        raw.execute(
+            f"UPDATE decision_logs SET {column} = ? WHERE decision_id = ?",
+            (tampered_value, target_rec.decision_id),
+        )
+    raw.close()
+
+    with SQLiteDecisionStore(db_path) as check_store:
+        eng = DecisionEngine(store=check_store)
+        target_report = eng.verify_audit_integrity("wf-target")
+        clean_report = eng.verify_audit_integrity("wf-clean")
+        assert target_report.ok is False
+        assert target_report.tampered_decision_ids == (target_rec.decision_id,)
+        assert clean_report.ok is True
+        assert clean_report.verified_records == 1
+        assert clean_rec.decision_id not in target_report.tampered_decision_ids
+
+    assert cli_main(["verify-db", str(db_path), "--workflow-id", "wf-clean"]) == 0
+    assert cli_main(["verify-db", str(db_path), "--workflow-id", "wf-target"]) == 1
+
+
+def test_policy_performance_empty_and_mixed_outcome_distribution() -> None:
+    with SQLiteDecisionStore(":memory:") as store:
+        engine = create_default_engine(store, seed=4)
+        engine.register_arm(workflow_id="wf-perf", arm_key="a1")
+        ctx = DecisionContext(run_id="r-1", workflow_id="wf-perf")
+        d1 = engine.decide_next_step(ctx, step_id="s1")
+
+        unattributed = engine.get_policy_performance("wf-perf", "next_step")
+        assert unattributed["total_decisions"] == 1
+        assert unattributed["attributed_decisions"] == 0
+        assert unattributed["avg_reward"] is None
+        assert unattributed["outcome_distribution"] == {}
+
+        d2 = engine.decide_next_step(ctx, step_id="s2")
+        engine.attribute_reward(d1.decision_id, outcome="goal_completed", reward=3.0)
+        engine.attribute_reward(d2.decision_id, outcome="opted_out", reward=-2.0)
+
+        perf = engine.get_policy_performance("wf-perf", "next_step")
+        assert perf["attributed_decisions"] == 2
+        assert perf["avg_reward"] == 0.5
+        assert perf["outcome_distribution"]["goal_completed"] == {"count": 1, "share": 0.5}
+        assert perf["outcome_distribution"]["opted_out"] == {"count": 1, "share": 0.5}
+
+
+def test_reward_config_full_outcome_ladder() -> None:
+    cfg = RewardConfig()
+    cases = [
+        (WorkflowSignal(run_id="r", executed=False), "pending", 0.0),
+        (WorkflowSignal(run_id="r", executed=True), "executed", 0.0),
+        (WorkflowSignal(run_id="r", executed=True, acknowledged=True), "acknowledged", 0.1),
+        (WorkflowSignal(run_id="r", executed=True, acknowledged=True, engaged=True), "engaged", 0.2),
+        (
+            WorkflowSignal(run_id="r", executed=True, engaged=True, positive_response=True),
+            "positive_response",
+            1.0,
+        ),
+        (
+            WorkflowSignal(run_id="r", executed=True, positive_response=True, goal_completed=True),
+            "goal_completed",
+            3.0,
+        ),
+        (
+            WorkflowSignal(run_id="r", executed=True, goal_completed=True, failed_delivery=True),
+            "failed_delivery",
+            -0.5,
+        ),
+        (
+            WorkflowSignal(run_id="r", executed=True, failed_delivery=True, opted_out=True),
+            "opted_out",
+            -2.0,
+        ),
+        (
+            WorkflowSignal(run_id="r", executed=True, opted_out=True, abuse_report=True),
+            "abuse_report",
+            -5.0,
+        ),
+    ]
+    for sig, expected_outcome, expected_reward in cases:
+        assert cfg.determine_outcome(sig) == expected_outcome
+        assert cfg.calculate_reward(sig) == expected_reward

@@ -43,3 +43,8 @@ select = ["E4", "E7", "E9", "F", "W", "I"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["agent_bandit_policy"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
