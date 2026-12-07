@@ -178,23 +178,19 @@ PYTHONPATH=src python3 examples/demo.py
 <!-- PORTFOLIO_STACK_START -->
 ## Part of the Proof-Carrying Agents stack
 
-This repository is one layer of a modular open-source stack for auditable AI agents published under [`MarkLernReBar`](https://github.com/MarkLernReBar).
+This repository belongs to **Layer 6. Agent fleet operations, durable kernels, and economics** in Mark Lerner's open-source [Proof-Carrying Agents portfolio](https://github.com/MarkLernReBar). Every repository replaces prompt guesswork with a mechanical check you can verify offline.
 
-| Layer | Repository | Mechanical guarantee |
-| --- | --- | --- |
-| Web evidence | [evidence-web](https://github.com/MarkLernReBar/evidence-web) | Separates "the page said no" from "the page was never read" across SSRF redirects, 200 CAPTCHAs, engine shedding, and unhydrated JS shells. |
-| Typed decisions | [decision-spec](https://github.com/MarkLernReBar/decision-spec) | Makes hallucinated citations unrepresentable via selection over generation, probability-mass scoring, abstention, and conformal calibration. |
-| Mail identity | [mail-oracle](https://github.com/MarkLernReBar/mail-oracle) | Stops blind email guessing with async RFC 1035 DNS, RFC 7505 Null-MX fail-open, a 4-tier Rosetta Stone lattice, and zero-false-verified receipts. |
-| OSINT procedures | [measured-osint-skills](https://github.com/MarkLernReBar/measured-osint-skills) | Encodes holdout-measured website binding, email pattern recovery, identity resolution, and retrieval refusal contracts as portable `SKILL.md` modules. |
-| Tool security | [mcp-grant-proxy](https://github.com/MarkLernReBar/mcp-grant-proxy) | Enforces zero-secret stdio MCP isolation with single-use HMAC-SHA256 grants, redacted Run Capsules, and turn byte budgets. |
-| Replay audit | [agui-replay-ledger](https://github.com/MarkLernReBar/agui-replay-ledger) | Binds AG-UI streams to tamper-evident hash-chained ledgers, HMAC replay cursors, and strict filesystem permission profiles. |
-| Agent evals | [agent-behavior-eval](https://github.com/MarkLernReBar/agent-behavior-eval) | Runs paired A/B workspace evaluations with negative controls, strict metric parsing, and null-replay calibration. |
-| Capacity math | [survive-cap](https://github.com/MarkLernReBar/survive-cap) | Projects right-censored Kaplan-Meier survival capacity with fail-closed SHA-256 snapshot commits. |
-| Repo invariants | [arch-check](https://github.com/MarkLernReBar/arch-check) | Enforces AST import boundaries, repo-verified YAML claim linting, and silent-exception blocks in CI. |
-| Transactional effects | [django-tenant-outbox](https://github.com/MarkLernReBar/django-tenant-outbox) | Guarantees effect-once tenant-scoped side effects with pre-effect authority validators and DLQ reconciliation. |
-| Cron gating | [bb-change-gate](https://github.com/MarkLernReBar/bb-change-gate) | Skips unchanged agent cron ticks at zero LLM cost using `flock`-locked SHA-256 hashing and mutation coalescing. |
-| Narrated video | [scene-cue-video](https://github.com/MarkLernReBar/scene-cue-video) | Blocks drifted chart props and mis-timed TTS cuts with fail-closed contract bindings, derived scene drops, and whole-script cue alignment. |
-| Bandit policies | [agent-bandit-policy](https://github.com/MarkLernReBar/agent-bandit-policy) | Bounds workflow step exploration with seeded contextual Thompson sampling, early-stop fatigue guardrails, and immutable delayed-reward audit logs. |
+| Repository | Mechanical guarantee |
+| --- | --- |
+| [deepfleet](https://github.com/MarkLernReBar/deepfleet) | Self-hostable mission control for LangChain Deep Agents with Python code eject |
+| [antigravity-plugin-openrouter](https://github.com/MarkLernReBar/antigravity-plugin-openrouter) | Native multi-model OpenRouter subagents and live CoT/cost MCP App telemetry |
+| [agent-motion-runtime](https://github.com/MarkLernReBar/agent-motion-runtime) | Motion-routed LangGraph middleware, prose-first gate, and algebraic capability gates |
+| [durable-agent-kernel](https://github.com/MarkLernReBar/durable-agent-kernel) | Crash-resumable batch kernel with fencing tokens, canary circuit breakers, and redaction |
+| **agent-bandit-policy** (this repo) | Stdlib contextual-bandit step selection, early-stop guardrails, and SQLite audit logs |
+| [bb-change-gate](https://github.com/MarkLernReBar/bb-change-gate) | Zero-LLM flock SHA-256 cron change gate skipping idle wakes at $0 |
+| [survive-cap](https://github.com/MarkLernReBar/survive-cap) | Pure-Python Kaplan-Meier survival curves preventing 2.4x multi-step queue overbooking |
+
+Explore all 6 layers and the complete architecture map on the [MarkLernReBar profile](https://github.com/MarkLernReBar).
 <!-- PORTFOLIO_STACK_END -->
 
 ## License
